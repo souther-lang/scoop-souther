@@ -1,0 +1,43 @@
+# The manifest as a user meets it: Scoop installs Souther from this bucket, and the command it puts on
+# the path runs. On every change to main, which is where the excavator commits a new version, so a
+# release that does not install through this manifest is seen here rather than by a user.
+name: Install
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install.ps1
+          .\install.ps1 -RunAsAdmin
+          "$env:USERPROFILE\scoop\shims" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Install Souther from this bucket
+        shell: pwsh
+        run: |
+          scoop install .\bucket\souther.json
+          if ($LASTEXITCODE -ne 0) { throw "scoop install ended with $LASTEXITCODE" }
+
+      - name: Run it
+        shell: pwsh
+        run: |
+          $manifest = Get-Content bucket\souther.json -Raw | ConvertFrom-Json
+          $said = (souther --version 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "souther --version ended with ${LASTEXITCODE}: $said" }
+          if (-not $said.Contains($manifest.version)) {
+            throw "installed $($manifest.version) and souther --version says: $said"
+          }
+          Write-Output $said
