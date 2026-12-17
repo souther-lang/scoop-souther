@@ -18,12 +18,18 @@ though nothing else here does.
 ## What the manifest says
 
 `extract_dir` is `souther` because the archive holds one directory of that name, and `bin` is the
-executable inside it. `checkver` reads the newest release off GitHub and `autoupdate` takes the hash
-from the `SHA256SUMS` that release publishes, so a new Souther reaches this bucket by rewriting the
-version rather than by hand. What runs them is the excavator workflow, every four hours and on
-demand: it commits the new version to main. Every change to main is then installed with Scoop on a
-Windows runner and `souther --version` is held to the version the manifest names, so a release that
-does not install through this manifest is seen there rather than by a user.
+executable inside it. `checkver` reads the newest release off GitHub and `autoupdate` writes the
+version, the URL and the hash, so a new Souther reaches this bucket without an edit by hand.
+
+The update workflow runs them every four hours and on demand (`bin/update.ps1`). main is the bucket
+users read, so what it writes is held before it is pushed there (`bin/verify-manifest.ps1`): the
+hash has to be the line for the zip in the release's `SHA256SUMS`, Scoop has to install it on a
+Windows runner, and `souther --version` has to name the version. A release that does not install
+through this manifest fails that run and leaves main where it was. An update that ends at any other
+version than the latest release fails too, rather than changing nothing in silence.
+
+The install workflow holds the manifest main has on every change, and on every pull request it also
+runs the update from a manifest set back to a version no release has, without the push.
 
 The other way to install on Windows is `install.ps1` in the compiler repository, which writes under
 `%LOCALAPPDATA%` and owns its own path entry. Use one or the other, not both.

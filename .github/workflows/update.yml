@@ -1,0 +1,30 @@
+# Moves the manifest to the newest Souther release and pushes it to main once it has installed
+# (bin/update.ps1). Every four hours and on demand. The install workflow's update job runs the same
+# script on every pull request, without the push.
+name: Update
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 */4 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Scoop
+        shell: pwsh
+        run: bin/install-scoop.ps1
+      - name: Update, and push what installed
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bin/update.ps1 -Commit
