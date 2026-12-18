@@ -1,0 +1,3 @@
+# The manifest is committed in the text bin/manifest-text.ps1 writes, LF included, and a Windows
+# checkout has to hold the same text for bin/test-check-manifest-change.ps1 to compare it.
+bucket/*.json text eol=lf

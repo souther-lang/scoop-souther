@@ -1,0 +1,77 @@
+# What main holds, and what an update would write, each installed as a user meets it.
+#   - install: the manifest as committed (bin/verify-manifest.ps1), on pull requests and on every
+#     push to main but the update workflow's own, which starts no workflow; that commit is the
+#     manifest the update workflow installed before it pushed.
+#   - update: bin/update.ps1 from the manifest put back at a version, URL and hash no release has,
+#     then bin/check-manifest-change.ps1 over the result against the latest release. They are what
+#     the update workflow's two jobs run on main, and here they show on a pull request that checkver
+#     and autoupdate write a manifest of the latest release that installs, and the very manifest
+#     publish builds on its own.
+#   - check-manifest-change: bin/test-check-manifest-change.ps1.
+name: Install
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Scoop
+        shell: pwsh
+        run: bin/install-scoop.ps1
+      - name: Install Souther from this bucket
+        shell: pwsh
+        run: bin/verify-manifest.ps1
+
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Scoop
+        shell: pwsh
+        run: bin/install-scoop.ps1
+      # Everything an update writes is put back, so the update has to write each of them: a
+      # version, URL and hash left as they were would not be the release's.
+      - name: Put the manifest at a version no release has
+        shell: pwsh
+        run: |
+          $manifest = Get-Content bucket/souther.json -Raw | ConvertFrom-Json
+          $manifest.version = '0.0.0'
+          $manifest.architecture.'64bit'.url =
+            'https://github.com/souther-lang/souther/releases/download/v0.0.0/souther-0.0.0-windows-x64.zip'
+          $manifest.architecture.'64bit'.hash = '0' * 64
+          $manifest | ConvertTo-Json -Depth 10 | Set-Content bucket/souther.json
+          Copy-Item bucket/souther.json "$env:RUNNER_TEMP/stale.json"
+      - name: Update it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bin/update.ps1
+      - name: Hold it as the update workflow's publish does
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sums = "$env:RUNNER_TEMP/SHA256SUMS"
+          $latest = bin/latest-release.ps1 -Sums $sums
+          bin/check-manifest-change.ps1 -Before "$env:RUNNER_TEMP/stale.json" `
+            -After bucket/souther.json -Latest $latest -Sums $sums
+
+  # On Windows, where publish writes the manifest and where pwsh's JSON has CRLF line ends.
+  check-manifest-change:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hold what an update may change to its cases
+        shell: pwsh
+        run: bin/test-check-manifest-change.ps1
