@@ -1,6 +1,17 @@
-# Moves the manifest to the newest Souther release and pushes it to main once it has installed
-# (bin/update.ps1). Every four hours and on demand. The install workflow's update job runs the same
-# script on every pull request, without the push.
+# Moves the manifest to the newest Souther release and pushes it to main once it has installed.
+# Every four hours and on demand, and only from main, which is what is pushed to.
+#
+# The work is split by what each half may do. prepare runs Scoop's installer, Scoop and the souther
+# it installs, none of them pinned, so it can only read: it updates and verifies the manifest
+# (bin/update.ps1) and hands the result on. publish runs nothing it downloaded and takes nothing
+# prepare says but what its manifest means: it reads the latest release and its SHA256SUMS
+# (bin/latest-release.ps1), builds the manifest an update to that release has to be from main's,
+# requires prepare's to mean exactly that (bin/check-manifest-change.ps1), and commits and pushes
+# the manifest it built, never prepare's bytes. A push made with this token starts no workflow, so
+# the install workflow does not run on that commit; prepare's install of the same manifest is what
+# held it.
+# Both jobs are at the commit the run is of. The push is not forced, so a main that moved since is
+# left as it is. The install workflow's update job runs the same scripts on every pull request.
 name: Update
 
 on:
@@ -8,23 +19,85 @@ on:
   schedule:
     - cron: '20 */4 * * *'
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: update
   cancel-in-progress: false
 
 jobs:
-  update:
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      moved: ${{ steps.updated.outputs.moved }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Scoop
         shell: pwsh
         run: bin/install-scoop.ps1
-      - name: Update, and push what installed
+      - name: Update and verify
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bin/update.ps1 -Commit
+        run: bin/update.ps1
+      - name: Say whether it moved
+        id: updated
+        shell: pwsh
+        run: |
+          $committed = (git show HEAD:bucket/souther.json | Out-String | ConvertFrom-Json).version
+          if ($LASTEXITCODE -ne 0) { throw "git show ended with $LASTEXITCODE" }
+          $version = (Get-Content bucket/souther.json -Raw | ConvertFrom-Json).version
+          if ($version -cne $committed) {
+            'moved=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+      - name: Hand the manifest on
+        if: steps.updated.outputs.moved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest
+          path: bucket/souther.json
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.moved == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Take the manifest prepare made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manifest
+          path: ${{ runner.temp }}/prepared
+      - name: Hold it to the manifest an update to the latest release has to be
+        id: held
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sums = "$env:RUNNER_TEMP/SHA256SUMS"
+          $latest = bin/latest-release.ps1 -Sums $sums
+          bin/check-manifest-change.ps1 -Before bucket/souther.json `
+            -After "$env:RUNNER_TEMP/prepared/souther.json" -Latest $latest -Sums $sums `
+            -Out "$env:RUNNER_TEMP/built.json"
+          "latest=$latest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Commit and push what publish built
+        shell: pwsh
+        env:
+          LATEST: ${{ steps.held.outputs.latest }}
+        run: |
+          Copy-Item "$env:RUNNER_TEMP/built.json" bucket/souther.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add bucket/souther.json
+          git commit -m "souther $env:LATEST"
+          if ($LASTEXITCODE -ne 0) { throw "git commit ended with $LASTEXITCODE" }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw "git push ended with $LASTEXITCODE" }
