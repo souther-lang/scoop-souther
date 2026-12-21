@@ -1,12 +1,12 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Small JVM language for building closed, executable business models",
   "homepage": "https://github.com/souther-lang/souther",
   "license": "EPL-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/souther-lang/souther/releases/download/v0.5.0/souther-0.5.0-windows-x64.zip",
-      "hash": "66f546390aeb86dc12b9fc2be5050f8b2892511c6150af4523e027bbcc74348f",
+      "url": "https://github.com/souther-lang/souther/releases/download/v0.5.1/souther-0.5.1-windows-x64.zip",
+      "hash": "8991e9c19c79651c0f3662c5d896a9902dfccf41885bda5a3d5960757beb066a",
       "extract_dir": "souther"
     }
   },
